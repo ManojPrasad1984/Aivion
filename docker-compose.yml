@@ -1,0 +1,11 @@
+services:
+  aivion-api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://+:8080
+    ports:
+      - "8080:8080"
+    profiles: ["development"]
