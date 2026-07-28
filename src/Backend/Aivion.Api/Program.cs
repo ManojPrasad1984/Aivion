@@ -1,5 +1,7 @@
+using Aivion.Abstractions.AI;
 using Aivion.Abstractions.Modules;
 using Aivion.Application;
+using Aivion.Contracts.AI;
 using Aivion.Contracts.Health;
 using Aivion.Infrastructure;
 using Aivion.Shared;
@@ -19,7 +21,7 @@ builder.Services.AddResponseCompression();
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy.AllowAnyHeader().AllowAnyMethod().AllowAnyOrigin()));
 builder.Services.AddOpenTelemetry().WithTracing(tracing => tracing.AddAspNetCoreInstrumentation().AddConsoleExporter()).WithMetrics(metrics => metrics.AddAspNetCoreInstrumentation().AddConsoleExporter());
 builder.Services.AddAivionApplication();
-builder.Services.AddAivionInfrastructure();
+builder.Services.AddAivionInfrastructure(builder.Configuration);
 
 var app = builder.Build();
 
@@ -32,6 +34,26 @@ app.UseSwaggerUI();
 app.MapHealthChecks("/health");
 app.MapGet("/api/health", () => Results.Ok(new HealthResponse("Healthy", AivionConstants.ServiceName, DateTimeOffset.UtcNow))).WithName("GetHealth");
 app.MapGet("/api/modules", async (IPlatformModuleCatalog catalog, CancellationToken cancellationToken) => Results.Ok(await catalog.GetModulesAsync(cancellationToken))).WithName("GetModules");
+app.MapPost("/api/ai/chat", async (ChatRequest request, IChatCompletionService chatCompletionService, CancellationToken cancellationToken) =>
+{
+    if (string.IsNullOrWhiteSpace(request.Message) || request.Message.Length > 32_000 || request.Instructions?.Length > 8_000)
+    {
+        return Results.ValidationProblem(new Dictionary<string, string[]>
+        {
+            [nameof(request.Message)] = ["Message is required and must not exceed 32,000 characters."],
+        });
+    }
+
+    try
+    {
+        var completion = await chatCompletionService.CompleteAsync(new ChatCompletionRequest(request.Message, request.Instructions), cancellationToken);
+        return Results.Ok(new ChatResponse(completion.ResponseId, completion.Model, completion.Text));
+    }
+    catch (AiProviderUnavailableException exception)
+    {
+        return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "AI provider unavailable", detail: exception.Message);
+    }
+}).WithName("CreateChatCompletion");
 app.MapHub<PlatformHub>("/hubs/platform");
 
 await app.RunAsync();
